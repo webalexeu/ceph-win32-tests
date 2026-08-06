@@ -63,7 +63,12 @@ class Gtest2Subunit(object):
 
             for test in testsuite:
                 test_name = test.get("name")
-                assert test_name
+                if not test_name:
+                    # Not a <testcase>: e.g. Catch2's JUnit reporter also
+                    # emits <properties>, <system-out> and <system-err> as
+                    # direct children of <testsuite>, none of which carry a
+                    # "name" attribute.
+                    continue
 
                 test_id = "%s.%s" % (testsuite_name, test_name)
                 if self._test_prefix:
@@ -80,8 +85,13 @@ class Gtest2Subunit(object):
                 end_time = start_time + datetime.timedelta(
                     seconds=test_duration)
 
-                failures = test.findall("./failure")
-                failure_messages = [failure.get("message")
+                # gtest emits <failure>. Catch2 additionally distinguishes
+                # uncaught exceptions/fatal errors as <error>, which - unlike
+                # <failure> - carries no "message" attribute (the exception
+                # text is only in the element body, which this converter
+                # doesn't read); treat both as a failed test.
+                failures = test.findall("./failure") + test.findall("./error")
+                failure_messages = [failure.get("message") or ""
                                     for failure in failures]
 
                 status = "fail" if failures else "success"

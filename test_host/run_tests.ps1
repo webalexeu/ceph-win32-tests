@@ -72,6 +72,7 @@ function run_tests_from_dir(
         $runIsolatedTests,
         $subunitOutFile,
         $nonGTestList,
+        $catch2List=@(),
         $workerCount=8) {
     $testList = ls -Recurse $testdir | `
                 ? { $_.Name -match $pattern }
@@ -88,8 +89,14 @@ function run_tests_from_dir(
         $isolatedTests = get_isolated_tests $testBinary.Name $isolatedTestsMapping
         $testFilter = $isolatedTests -join ":"
 
+        $isCatch2 = [bool](get_matching_pattern $testBinary.Name $catch2List)
         $nonGTestPattern = get_matching_pattern $testBinary.Name $nonGTestList.Keys
-        if ($nonGTestPattern) {
+        if ($isCatch2) {
+            $isGtest = $false
+            $testArgs = ""
+            $tags = "$testType[catch2]"
+        }
+        elseif ($nonGTestPattern) {
             $isGtest = $false
             $testArgs = $nonGTestList[$nonGTestPattern]
             $tags = "$testType[standalone]"
@@ -152,12 +159,18 @@ function run_tests_from_dir(
                     [string]$subunitOutFile,
                     [string]$testFilter,
                     [bool]$isGtest,
+                    [bool]$isCatch2,
                     [string]$testArgs,
                     [string]$testSuffix
                 )
                 import-module $utilsModuleLocation
                 try {
-                    if ($isGtest) {
+                    if ($isCatch2) {
+                        run_catch2_subunit `
+                            $testPath $resultDir $testSuiteTimeout `
+                            $testFilter $subunitOutFile $testSuffix
+                    }
+                    elseif ($isGtest) {
                         run_gtest_subunit `
                             $testPath $resultDir $testSuiteTimeout `
                             $testFilter $subunitOutFile $testSuffix
@@ -167,7 +180,7 @@ function run_tests_from_dir(
                             $testPath $resultDir $subunitOutFile `
                             $testSuiteTimeout $testArgs $testSuffix
                     }
-                    
+
                     return @{success=$true}
                 }
                 catch {
@@ -182,6 +195,7 @@ function run_tests_from_dir(
                 subunitOutFile=$subunitTempFile;
                 testFilter=$testFilter;
                 isGtest=$isGtest;
+                isCatch2=$isCatch2;
                 testArgs=$testArgs;
                 testSuffix=$testSuffix
             })
@@ -238,6 +252,18 @@ function run_tests() {
             "$rbdPoolName test_librbd_fsx1 -N 3000 -M -L -r 4096 -w 4096 -d"="wnbd"
         };
     }
+    # Tests built with Catch2 rather than GoogleTest (see
+    # src/test/CMakeLists.txt's add_catch2_test / add_catch2_test_rgw in
+    # ceph/ceph). These don't understand gtest's --gtest_output flag, so
+    # they're run with Catch2's own -r JUnit -o flags instead. Add new
+    # Catch2 binaries here as they're introduced - otherwise they'll be
+    # silently invoked as gtest and fail to produce results.
+    $catch2List=@(
+        "unittest_concepts.exe",
+        "unittest_rgw_hex.exe",
+        "unittest_fdb.exe",
+        "unittest_fdb_ceph.exe"
+    )
     # Tests that aren't supposed to be run automatically.
     $manualTests=@{
         "ceph_test_mutate.exe"="*";
@@ -358,7 +384,8 @@ function run_tests() {
                        -testType "" `
                        -subunitOutFile $subunitFile `
                        -workerCount $workerCount `
-                       -nonGTestList $nonGTestList
+                       -nonGTestList $nonGTestList `
+                       -catch2List $catch2List
 
     # Various tests that are known to crash, hang or cannot be run in parallel.
     log_message "Running isolated unit tests."
@@ -370,7 +397,8 @@ function run_tests() {
                        -testType "[isolated]" `
                        -subunitOutFile $subunitFile `
                        -workerCount 1 `
-                       -nonGTestList $nonGTestList
+                       -nonGTestList $nonGTestList `
+                       -catch2List $catch2List
 
     try {
         generate_subunit_report $subunitFile $resultDir "test_results"

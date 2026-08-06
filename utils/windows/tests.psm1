@@ -78,6 +78,63 @@ function run_gtest($binPath, $resultDir, $timeout=-1, $testFilter, $testSuffix) 
     iex_with_timeout $cmd $timeout
 }
 
+function run_catch2($binPath, $resultDir, $timeout=-1, $testFilter, $testSuffix) {
+    $binName = (split-path -leaf $binPath) -replace ".exe$",""
+    $testName = $binName + $testSuffix
+    $xmlOutputPath = join-path $resultDir ($testName + "_results.xml")
+    $consoleOutputPath = join-path $resultDir ($testName + "_results.log")
+
+    if ($testFilter) {
+        # Catch2 selects tests via positional name/tag arguments, not a
+        # single gtest-style "Suite.Case:Suite2.*" pattern, so the filters
+        # used elsewhere in this script don't translate directly. None of
+        # the Catch2 binaries currently in $catch2List are also listed in
+        # $isolatedTests/$excludedTests, so this is left unimplemented
+        # rather than guessed at.
+        throw ("Test filtering isn't supported for Catch2 binaries: " +
+               "$binName (filter: $testFilter)")
+    }
+
+    $cmd = ("cmd /c '$binPath -r JUnit -o $xmlOutputPath " +
+            ">> $consoleOutputPath 2>&1'")
+
+    echo $cmd | Out-File -Encoding ascii -FilePath $consoleOutputPath
+    iex_with_timeout $cmd $timeout
+}
+
+function run_catch2_subunit($binPath, $resultDir, $timeout=-1, $testFilter,
+                            $subunitOutputPath, $testSuffix) {
+    $binName = (split-path -leaf $binPath) -replace ".exe$",""
+    $testName = $binName + $testSuffix
+    $xmlOutputPath = join-path $resultDir ($testName + "_results.xml")
+    $consoleOutputPath = join-path $resultDir ($testName + "_results.log")
+
+    $startTime = get_unix_time
+    try {
+        run_catch2 $binPath $resultDir $timeout $testFilter $testSuffix
+    }
+    catch {
+        $errMsg = $_.Exception.Message
+        throw
+    }
+    finally {
+        $stopTime = get_unix_time
+        if (test-path $xmlOutputPath) {
+            # Catch2's JUnit XML is close enough to gtest's that the same
+            # converter handles both (see gtest2subunit.py).
+            gtest2subunit $xmlOutputPath $subunitOutputPath $testName
+        }
+        else {
+            if (! $errMsg ) {
+                $errMsg = "Missing output xml."
+            }
+            add_subunit_failure $subunitOutputPath $testName `
+                                $startTime $stopTime `
+                                $errMsg $consoleOutputPath
+        }
+    }
+}
+
 function run_test($binPath, $resultDir, $timeout=-1, $testArgs, $testSuffix) {
     $binName = (split-path -leaf $binPath) -replace ".exe$",""
     $testName = $binName + $testSuffix
