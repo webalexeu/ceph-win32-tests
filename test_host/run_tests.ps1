@@ -65,6 +65,19 @@ function get_matching_pattern($str, $patternList) {
     }
 }
 
+function get_catch2_list($testDir, $staticFallback) {
+    # ceph/ceph's add_catch2_test/add_catch2_test_rgw record each Catch2
+    # binary at build time into catch2_tests.list (see AddCephTest.cmake),
+    # shipped alongside the test binaries. Prefer that manifest so new
+    # Catch2 binaries are picked up automatically; fall back to the static
+    # list when building against a ceph/ceph checkout that predates it.
+    $manifestPath = join-path $testDir "catch2_tests.list"
+    if (test-path $manifestPath) {
+        return @(get-content $manifestPath | ? { $_.Trim() } | % { "$($_.Trim()).exe" })
+    }
+    return $staticFallback
+}
+
 function run_tests_from_dir(
         $testdir, $resultDir, $pattern,
         $isolatedTestsMapping,
@@ -255,15 +268,18 @@ function run_tests() {
     # Tests built with Catch2 rather than GoogleTest (see
     # src/test/CMakeLists.txt's add_catch2_test / add_catch2_test_rgw in
     # ceph/ceph). These don't understand gtest's --gtest_output flag, so
-    # they're run with Catch2's own -r JUnit -o flags instead. Add new
-    # Catch2 binaries here as they're introduced - otherwise they'll be
-    # silently invoked as gtest and fail to produce results.
-    $catch2List=@(
+    # they're run with Catch2's own -r JUnit -o flags instead. Read from
+    # the build-generated catch2_tests.list manifest when present (see
+    # get_catch2_list) so new binaries are picked up automatically; the
+    # list below is only a fallback for ceph/ceph checkouts that predate
+    # that manifest (https://github.com/ceph/ceph/pull/70922).
+    $catch2StaticFallback=@(
         "unittest_concepts.exe",
         "unittest_rgw_hex.exe",
         "unittest_fdb.exe",
         "unittest_fdb_ceph.exe"
     )
+    $catch2List = get_catch2_list $testDir $catch2StaticFallback
     # Tests that aren't supposed to be run automatically.
     $manualTests=@{
         "ceph_test_mutate.exe"="*";
